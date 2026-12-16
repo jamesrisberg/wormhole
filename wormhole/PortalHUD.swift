@@ -11,7 +11,7 @@ import HUDKit
 ///   nearest screen edge leaving a sliver; `compact` is a 72 pt selected-portal button.
 /// - `state` — visibility, mode, `badge` "1" while a transfer is in flight, `status`.
 /// - `action select-set name=<set>`, `action send path=<file>` (replies with the code).
-/// - `settings get/set` — `activeSet`, `hotkey`.
+/// - `settings get/set` — `activeSet`.
 @MainActor
 final class PortalHUDController: HUDPanelHost {
     static let panelID = "portal"
@@ -20,9 +20,57 @@ final class PortalHUDController: HUDPanelHost {
     static let parkPeek: CGFloat = 12
     static let compactSize = CGSize(width: 72, height: 72)
 
+    /// Mirror of `machud.json` for runs outside a bundle and tests.
+    static let builtinManifest = HUDManifest(
+        id: "JER.wormhole",
+        name: "Wormhole",
+        socket: socketName,
+        panels: [
+            HUDManifest.Panel(
+                id: panelID,
+                title: "Portal",
+                symbol: "circle.dotted",
+                defaultSize: HUDSize(width: 220, height: 220),
+                compactSize: HUDSize(width: 72, height: 72),
+                capabilities: ["acceptsFileDrop"],
+                verbs: ["show", "hide", "toggle", "frame", "mode", "select-set", "send"],
+                kind: .windowed
+            ),
+        ],
+        commands: [
+            HUDCommand(
+                id: "toggle",
+                title: "Show Wormhole",
+                panel: panelID,
+                hotkey: HUDHotKey(key: "p", modifiers: ["control", "option"]),
+                keywords: ["portal", "transfer", "send"]
+            ),
+            HUDCommand(
+                id: "select-set",
+                title: "Switch Wormhole portal set",
+                help: "Switches the active portal set by name.",
+                action: "select-set",
+                input: HUDCommand.Input(arg: "set", placeholder: "Portal set name"),
+                keywords: ["portal", "set"]
+            ),
+        ]
+    )
+
+    nonisolated static var defaultSocketPath: String {
+        if let raw = ProcessInfo.processInfo.environment["WORMHOLE_SOCKET"], !raw.isEmpty {
+            return raw.hasPrefix("/") ? raw : HUDSocket.path(for: raw)
+        }
+        return HUDSocket.path(for: socketName)
+    }
+
+    nonisolated static var hotKeysEnabled: Bool {
+        let raw = ProcessInfo.processInfo.environment["WORMHOLE_NO_HOTKEYS"]
+        return raw == nil || raw == ""
+    }
+
     private unowned let app: AppDelegate
     let server: HUDSocketServer
-    private var router: HUDControlRouter!
+    private(set) var router: HUDControlRouter!
     /// The full-mode frame to return to while parked or compact.
     private var restFrame: CGRect?
     /// Edge and peek MacHUD asked for with `panel mode parked` (nil: nearest edge, default peek).
@@ -35,10 +83,10 @@ final class PortalHUDController: HUDPanelHost {
 
     var isAnimating: Bool { animations > 0 }
 
-    init(app: AppDelegate, socketPath: String = HUDSocket.path(for: PortalHUDController.socketName)) {
+    init(app: AppDelegate, socketPath: String = PortalHUDController.defaultSocketPath) {
         self.app = app
         server = HUDSocketServer(path: socketPath, label: "wormhole.hud")
-        router = HUDControlRouter(host: self, server: server, manifest: HUDManifest.main)
+        router = HUDControlRouter(host: self, server: server, manifest: HUDManifest.main ?? Self.builtinManifest)
     }
 
     func start() {
@@ -101,6 +149,13 @@ final class PortalHUDController: HUDPanelHost {
         defer { lastPublished = state }
         if app.panelMode == .parked { try setPanelMode(id, mode: .full) }
         app.showPortalWindow()
+    }
+
+    func showPanel(_ id: String, options: [String: String]) throws {
+        try showPanel(id)
+        if HUDPanelTransition(options).reason == .summon {
+            app.beginSummonModifierMask()
+        }
     }
 
     func hidePanel(_ id: String) throws {
@@ -207,21 +262,12 @@ final class PortalHUDController: HUDPanelHost {
         [
             "activeSet": app.library.set(id: app.baseSetID)?.name ?? app.library.defaultSet.name,
             "sets": app.library.sets.map(\.name),
-            "hotkey": AppDelegate.hotKeyString(app.hotKey),
         ]
     }
 
     func updateSettings(_ values: [String: String]) throws {
-        for key in values.keys where key != "activeSet" && key != "hotkey" {
-            throw HUDControlError.invalid("unknown setting \(key) (settings: activeSet, hotkey)")
-        }
-        if let raw = values["hotkey"] {
-            guard let hotKey = AppDelegate.parseHotKey(raw) else {
-                throw HUDControlError.invalid("hotkey must look like option+control+p")
-            }
-            guard app.registerHotKey(hotKey) else {
-                throw HUDControlError.invalid("could not register \(raw); another app may own it")
-            }
+        for key in values.keys where key != "activeSet" {
+            throw HUDControlError.invalid("unknown setting \(key) (settings: activeSet)")
         }
         if let name = values["activeSet"] {
             do { try app.selectBaseSet(name) } catch { throw HUDControlError.invalid(error.localizedDescription) }

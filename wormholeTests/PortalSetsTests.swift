@@ -198,13 +198,53 @@ struct PortalSetsTests {
         #expect(r.held == [.option])
     }
 
-    @Test func hotKeyParsing() {
-        #expect(AppDelegate.parseHotKey("option+control+p") == HUDHotKeyShim.make("p", ["option", "control"]))
-        #expect(AppDelegate.parseHotKey("Ctrl + Alt + Space") == HUDHotKeyShim.make("space", ["control", "option"]))
-        #expect(AppDelegate.parseHotKey("p") == nil, "needs a modifier")
-        #expect(AppDelegate.parseHotKey("hyper+p") == nil)
-        #expect(AppDelegate.parseHotKey("option+nokey") == nil)
-        #expect(AppDelegate.hotKeyString(AppDelegate.defaultHotKey) == "option+control+p")
+    @MainActor @Test func builtinManifestMirrorsTheFile() throws {
+        let manifest = try HUDManifest.load(fromBundleAt: Bundle.main.bundleURL)
+        #expect(PortalHUDController.builtinManifest == manifest)
+    }
+
+    @MainActor @Test func commandHotKeysRegistersToggleAndReleasesWhenHosted() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let hostURL = dir.appendingPathComponent("host.json")
+
+        let host = FakePortalHost()
+        let server = HUDSocketServer(path: dir.appendingPathComponent("unused.sock").path, label: "wormhole.test")
+        let router = HUDControlRouter(host: host, server: server, manifest: PortalHUDController.builtinManifest)
+        var nextID: UInt32 = 1
+        var active: [UInt32: (HUDHotKey, () -> Void)] = [:]
+        let registrar = HUDCommandHotKeys.Registrar(
+            register: { key, onPress, _ in
+                let id = nextID; nextID += 1
+                active[id] = (key, onPress)
+                return id
+            },
+            unregister: { active.removeValue(forKey: $0) }
+        )
+
+        let runner = HUDCommandRunner(router: router)
+        let keys = HUDCommandHotKeys(runner: runner, enabled: true, hostURL: hostURL, ownPID: 99999, isAlive: { _ in true }, registrar: registrar)
+        router.commandHotKeys = keys
+        keys.evaluate()
+        defer { keys.stop() }
+
+        #expect(keys.registered == ["toggle"])
+        #expect(active.count == 1)
+        #expect(active.values.first?.0 == HUDHotKey(key: "p", modifiers: ["control", "option"]))
+
+        active.values.first?.1()
+        #expect(host.visible)
+        active.values.first?.1()
+        #expect(!host.visible)
+
+        try HUDMenuHost(pid: 12345, bundleID: "com.jrisberg.machud", hostsMenus: true, hostsHotkeys: true).write(to: hostURL)
+        keys.evaluate()
+        #expect(keys.state.hasReleased)
+        #expect(active.isEmpty)
+        var hello: [String: Any] = [:]
+        router.handle("hello", args: [:]) { hello = $0 }
+        #expect(HUDCommandHotKeys.State(reply: hello)?.hasReleased == true)
     }
 
     @MainActor @Test func actionAcceptsCLIShape() {
@@ -225,6 +265,18 @@ struct PortalSetsTests {
         #expect(panel.compactSize == HUDSize(width: 72, height: 72))
         #expect(panel.capabilities == ["acceptsFileDrop"])
         #expect(panel.verbs.contains("select-set"))
+    }
+
+    @MainActor @Test func commandsAreValidAndHandled() throws {
+        let manifest = try HUDManifest.load(fromBundleAt: Bundle.main.bundleURL)
+        try manifest.validate()
+        #expect(!manifest.commands.isEmpty)
+        #expect(manifest.usableCommands.count == manifest.commands.count)
+        for command in manifest.commands {
+            if let action = command.action {
+                #expect(PortalHUDController.actions.contains(action), "command \(command.id): performAction does not handle \(action)")
+            }
+        }
     }
 
     // MARK: CLI
@@ -288,6 +340,10 @@ struct PortalSetsTests {
 
 import HUDKit
 
-private enum HUDHotKeyShim {
-    static func make(_ key: String, _ modifiers: [String]) -> HUDHotKey { HUDHotKey(key: key, modifiers: modifiers) }
+@MainActor
+private final class FakePortalHost: HUDPanelHost {
+    var visible = false
+    var panelStates: [HUDPanelState] { [HUDPanelState(id: PortalHUDController.panelID, visible: visible)] }
+    func showPanel(_ id: String) throws { visible = true }
+    func hidePanel(_ id: String) throws { visible = false }
 }

@@ -401,7 +401,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private static let legacySelectedPortalDefaultsKey = "selectedPortalID"
     private static let selectionsDefaultsKey = "selectedPortalBySet"
     private static let activeSetDefaultsKey = "activeSetID"
-    private static let hotKeyDefaultsKey = "hotkey"
 
     private static func savedSelections() -> [String: UUID] {
         let raw = UserDefaults.standard.dictionary(forKey: selectionsDefaultsKey) as? [String: String] ?? [:]
@@ -569,8 +568,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     private let updaterViewModel = UpdaterViewModel()
     
-    private var hotKeyRegistration: UInt32?
-    private(set) var hotKey: HUDHotKey = AppDelegate.savedHotKey()
     private(set) var hud: PortalHUDController?
     
     var isPortalWindowOpen: Bool {
@@ -607,13 +604,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             self?.portalStore.startWatching { [weak self] loaded in
                 self?.applyLoadedLibrary(loaded)
             }
-            self?.installPortalCLISymlink()
+            if ProcessInfo.processInfo.environment["WORMHOLE_SOCKET"]?.isEmpty ?? true {
+                self?.installPortalCLISymlink()
+            }
         }
 
         modifierTracker.onChange = { [weak self] held in self?.applyHeldModifiers(held) }
 
-        // MacHUD contract: control socket at HUDSocket.path(for: "wormhole").
+        // MacHUD contract: control socket at HUDSocket.path(for: "wormhole") (or WORMHOLE_SOCKET).
         let hud = PortalHUDController(app: self)
+        HUDCommandHotKeys.attach(HUDCommandRunner(router: hud.router), enabled: PortalHUDController.hotKeysEnabled)
         hud.start()
         self.hud = hud
 
@@ -626,7 +626,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
         
         setupMenus()
-        setupHotKey()
         
         // Start dependency check
         checkDependencies()
@@ -674,68 +673,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         updaterViewModel.checkForUpdates()
     }
     
-    // MARK: - Hotkey
+    // MARK: - Summon modifier mask
 
-    static let defaultHotKey = HUDHotKey(key: "p", modifiers: ["option", "control"])
-
-    private static func savedHotKey() -> HUDHotKey {
-        UserDefaults.standard.string(forKey: hotKeyDefaultsKey).flatMap(parseHotKey) ?? defaultHotKey
-    }
-
-    /// Parses `option+control+p` (modifiers: command/cmd, option/alt, control/ctrl, shift).
-    static func parseHotKey(_ string: String) -> HUDHotKey? {
-        let parts = string.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let key = parts.last, !key.isEmpty, HUDHotKeyCenter.keyCode(for: key) != nil else { return nil }
-        let known: [String: String] = ["command": "command", "cmd": "command", "option": "option", "alt": "option",
-                                       "opt": "option", "control": "control", "ctrl": "control", "shift": "shift"]
-        var modifiers: [String] = []
-        for part in parts.dropLast() {
-            guard let m = known[part] else { return nil }
-            if !modifiers.contains(m) { modifiers.append(m) }
+    /// Masks whatever set modifiers are held when the portal is summoned by a shortcut,
+    /// so holding the summon chord does not immediately switch portal sets until released.
+    func beginSummonModifierMask() {
+        let held = ModifierSetTracker.modifiers(in: NSEvent.modifierFlags)
+        if !held.isEmpty {
+            modifierTracker.beginHotKeyChord(masking: held)
         }
-        guard !modifiers.isEmpty else { return nil }
-        return HUDHotKey(key: key, modifiers: modifiers)
-    }
-
-    static func hotKeyString(_ hotKey: HUDHotKey) -> String {
-        (hotKey.modifiers + [hotKey.key]).joined(separator: "+")
-    }
-
-    private func setupHotKey() {
-        if !registerHotKey(hotKey, persist: false) && hotKey != Self.defaultHotKey {
-            registerHotKey(Self.defaultHotKey, persist: false)
-        }
-    }
-
-    /// Registers `newHotKey` in place of the current one; on failure the old one stays.
-    /// `persist` saves it as the user's choice (`settings set hotkey=`).
-    @discardableResult
-    func registerHotKey(_ newHotKey: HUDHotKey, persist: Bool = true) -> Bool {
-        if let id = hotKeyRegistration { HUDHotKeyCenter.shared.unregister(id) }
-        hotKeyRegistration = nil
-        if let id = HUDHotKeyCenter.shared.register(newHotKey, onPress: { [weak self] in self?.hotKeyPressed() }) {
-            hotKeyRegistration = id
-            hotKey = newHotKey
-            if persist { UserDefaults.standard.set(Self.hotKeyString(newHotKey), forKey: Self.hotKeyDefaultsKey) }
-            return true
-        }
-        if newHotKey != hotKey,
-           let id = HUDHotKeyCenter.shared.register(hotKey, onPress: { [weak self] in self?.hotKeyPressed() }) {
-            hotKeyRegistration = id
-        }
-        return false
-    }
-
-    private func hotKeyPressed() {
-        if isPortalWindowOpen {
-            closePortalWindow()
-            return
-        }
-        showPortalWindow()
-        // The hotkey chord is still held: follow set modifiers from here until it is
-        // released, ignoring the chord's own modifiers.
-        let chord = Set(hotKey.modifiers.compactMap { try? PortalSetModifier.parse($0) })
-        modifierTracker.beginHotKeyChord(masking: chord)
     }
     
     // MARK: - Send

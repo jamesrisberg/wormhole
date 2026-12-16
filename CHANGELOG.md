@@ -7,6 +7,10 @@ Released builds are listed in [releases/appcast.xml](releases/appcast.xml).
 
 ## [Unreleased]
 
+### Added
+- Manifest commands (`Show Wormhole` on ⌃⌥P and `Switch Wormhole portal set`) and
+  MacHUD shortcut hosting via `HUDCommandHotKeys`.
+
 ## [1.3.2] - 2026-11-14
 
 ### Changed

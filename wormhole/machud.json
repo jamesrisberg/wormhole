@@ -24,9 +24,43 @@
         "toggle",
         "frame",
         "mode",
-        "select-set"
+        "select-set",
+        "send"
       ],
       "kind": "windowed"
+    }
+  ],
+  "commands": [
+    {
+      "id": "toggle",
+      "title": "Show Wormhole",
+      "panel": "portal",
+      "hotkey": {
+        "key": "p",
+        "modifiers": [
+          "control",
+          "option"
+        ]
+      },
+      "keywords": [
+        "portal",
+        "transfer",
+        "send"
+      ]
+    },
+    {
+      "id": "select-set",
+      "title": "Switch Wormhole portal set",
+      "help": "Switches the active portal set by name.",
+      "action": "select-set",
+      "input": {
+        "arg": "set",
+        "placeholder": "Portal set name"
+      },
+      "keywords": [
+        "portal",
+        "set"
+      ]
     }
   ]
 }

@@ -44,8 +44,8 @@ echo '{"command":"action","args":{"name":"send","path":"~/report.pdf"}}' | nc -U
 | `panel show` / `hide` / `toggle` | `id=portal` | show or hide the portal window; `{visible, mode}` |
 | `panel frame` | `id=portal x= y= w= h=` | set the window frame (AppKit screen coordinates, positive size); while parked it becomes the frame to return to |
 | `panel mode` | `id=portal mode=full\|compact\|parked`, `edge=` and `peek=` (optional, for `parked`) | see Modes; `{visible, mode}` |
-| `settings get` | `key=` (optional) | `{settings: {activeSet, sets, hotkey}}`; `sets` is read-only |
-| `settings set` | `activeSet=<set> hotkey=<mods+key>` | validates the hotkey and registers it, then switches the base set; unknown keys are rejected |
+| `settings get` | `key=` (optional) | `{settings: {activeSet, sets}}`; `sets` is read-only |
+| `settings set` | `activeSet=<set>` | switches the base set; unknown keys are rejected |
 | `action select-set` | `set=<name or id>` (or `action select-set name=<set>`) | switch the base set; `{activeSet}` |
 | `action send` | `path=<file>` (`~` expanded) | shows the portal and starts a Wormhole send; replies `{code}` once the code is known, `{code: null, status: "pending"}` after 30 s, or an error (`busy`, no such file, send failed) |
 | `quit` | | replies, then quits |
@@ -55,7 +55,8 @@ echo '{"command":"action","args":{"name":"send","path":"~/report.pdf"}}' | nc -U
 | Key | Type | Default | Stored as |
 |---|---|---|---|
 | `activeSet` | set name or id | `default` | UserDefaults `activeSetID` (the set id) |
-| `hotkey` | `mods+key`, e.g. `option+control+p` | `option+control+p` | UserDefaults `hotkey`, only once changed |
+
+Shortcut registration (`⌃⌥P` by default) is declared in `machud.json` `commands` and managed by `HUDCommandHotKeys` (hosted by MacHUD when running, standalone fallback otherwise).
 
 UserDefaults are the app's (`JER.wormhole`). Portals and sets themselves live in
 `~/Library/Application Support/Wormhole/portals.json`, which is the contract for
@@ -63,9 +64,7 @@ portal data (format in the README).
 
 ## Environment
 
-None. Wormhole reads no `WORMHOLE_*` variables yet: a debug build shares
-UserDefaults, `portals.json`, the `wormhole` socket and `~/.local/bin/portal`
-with an installed Wormhole. When it is the unit-test host
+`WORMHOLE_SOCKET` overrides the socket name (and skips updating `~/.local/bin/portal`), and `WORMHOLE_NO_HOTKEYS` disables standalone global shortcut registration. When it is the unit-test host
 (`XCTestConfigurationFilePath` set) it skips every launch side effect.
 
 ## Launch flags
