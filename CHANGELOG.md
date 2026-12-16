@@ -7,6 +7,8 @@ Released builds are listed in [releases/appcast.xml](releases/appcast.xml).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
 ### Added
 - MacHUD contract 0.6 updates: manifest commands (`Show Wormhole` on ⌃⌥P and
   `Switch Wormhole portal set`), MacHUD shortcut hosting via `HUDCommandHotKeys`,
