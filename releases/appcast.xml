@@ -3,6 +3,14 @@
     <channel>
         <title>wormhole</title>
         <item>
+            <title>1.4.0</title>
+            <pubDate>Wed, 16 Dec 2026 14:21:28 -0500</pubDate>
+            <sparkle:version>10</sparkle:version>
+            <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.6</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/jamesrisberg/wormhole/releases/download/v1.4.0/wormhole.zip" length="13545055" type="application/octet-stream" sparkle:edSignature="cc1Ke2/juCF+Iec+eTg5b60lNwRjJUeUJhs0aRtBBZFa16g3P8l/B+80M1jfkBzouj1CwbOhThWxl9ucbOgBAg=="/>
+        </item>
+        <item>
             <title>1.2.0</title>
             <pubDate>Fri, 28 Aug 2026 13:32:29 -0400</pubDate>
             <sparkle:version>6</sparkle:version>
