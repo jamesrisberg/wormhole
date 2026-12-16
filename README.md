@@ -46,8 +46,8 @@ through Sparkle ("Check for Updates..." in the menu bar menu).
 The window can be moved and resized (by dragging, or by window managers
 through Accessibility); it keeps its position between launches. Choose
 **Configure Portals…** in the menu bar menu to add, edit, or delete portals and
-sets in the app. The hotkey can be changed over the control socket
-(`settings set hotkey=option+control+p`, see [MacHUD contract](#machud-contract)).
+sets in the app. When running inside MacHUD, the `⌥⌃P` shortcut is managed from
+MacHUD's Shortcuts settings (standalone, Wormhole registers `⌥⌃P` itself).
 In the MacHUD dock the portal button accepts file drops (`acceptsFileDrop`),
 including in its compact form.
 
@@ -271,9 +271,10 @@ echo '{"command":"action","args":{"name":"select-set","set":"publish"}}' | nc -U
 | `panel mode id=portal parked/compact/full` | `parked` slides the portal off the nearest screen edge (or `edge=`), leaving a sliver; `compact` shrinks it to a 72 pt button showing the selected portal (drop files on it); `full` restores it |
 | `state` | `{panels: [{id, visible, mode, badge, status}]}`; `badge` is `"1"` while a transfer is in flight |
 | `subscribe` | Keeps the connection open and pushes a `state` event on every change |
-| `settings get` / `settings set activeSet=<set> hotkey=<mods+key>` | Base set and global hotkey |
+| `settings get` / `settings set activeSet=<set>` | Base portal set |
 | `action name=select-set set=<set>` | Switch the base set (`action select-set name=<set>` also works) |
 | `action name=send path=<file>` | Start a Wormhole send; replies with the code once known |
+| `action name=drop paths=<encoded>` | Accept a file dropped on the MacHUD dock button and run the active portal on it |
 | `quit` | Quit Wormhole |
 
 Full reference: [docs/CONTRACT.md](docs/CONTRACT.md).
@@ -283,11 +284,12 @@ Full reference: [docs/CONTRACT.md](docs/CONTRACT.md).
 | Key | Type | Default | |
 |---|---|---|---|
 | `activeSet` | set name or id | `default` | the base set the portal window shows |
-| `hotkey` | `mods+key` | `option+control+p` | global hotkey that opens the portal |
 
-Set them with `settings set` over the socket (the set also from **Configure
-Portals…** > **Show This Set**). They are stored in Wormhole's UserDefaults
-(`activeSetID`, `hotkey`); portals and sets are in `portals.json` (above).
+Set it with `settings set` over the socket (or from **Configure Portals…** >
+**Show This Set**). It is stored in Wormhole's UserDefaults (`activeSetID`);
+portals and sets are in `portals.json` (above). Shortcuts (`⌃⌥P` by default)
+are declared as `commands` in `machud.json` and managed through HUDKit's
+`HUDCommandHotKeys` (hosted by MacHUD when running, standalone fallback otherwise).
 
 ## Build from source
 
@@ -329,10 +331,11 @@ change out of your pull request. Run the unit tests before opening one.
 
 ## Isolation env vars for testing
 
-None yet. A debug build shares UserDefaults, `portals.json`, the `wormhole`
-socket and the `~/.local/bin/portal` link with an installed Wormhole, so quit
-the installed copy (or accept the overlap) when testing a build. Unit tests are
-the exception: as a test host the app skips every launch side effect.
+`WORMHOLE_SOCKET` overrides the control socket name (and skips updating
+`~/.local/bin/portal`), and `WORMHOLE_NO_HOTKEYS` disables standalone global
+shortcut registration. A debug build still shares UserDefaults and
+`portals.json` with an installed Wormhole. Unit tests are the exception: as a
+test host the app skips every launch side effect.
 
 ## License
 

@@ -25,7 +25,8 @@
         "frame",
         "mode",
         "select-set",
-        "send"
+        "send",
+        "drop"
       ],
       "kind": "windowed"
     }

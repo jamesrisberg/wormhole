@@ -8,12 +8,12 @@ app and talks to the running app over a Unix socket. The implementation is
 - Manifest: [`wormhole/machud.json`](../wormhole/machud.json): app `JER.wormhole`,
   socket `wormhole`, one panel `portal` (title "Portal", symbol `circle.dotted`,
   default 220x220, compact 72x72, capability `acceptsFileDrop`, verbs `show`,
-  `hide`, `toggle`, `frame`, `mode`, `select-set`). No settings schema
-  (`settings.json`), so `settings schema` answers unsupported.
+  `hide`, `toggle`, `frame`, `mode`, `select-set`, `send`, `drop`, `kind: windowed`),
+  and `commands` (`toggle` with default shortcut `⌃⌥P`, `select-set` with `input`).
+  No settings schema (`settings.json`), so `settings schema` answers unsupported.
 - Kind: **windowed**. The portal is an ordinary movable, resizable window that
   keeps its frame between launches; it is not a hover panel and does not slide out
-  of the dock (`panel show` ignores `from=`/`anchor=`). The manifest has no `kind`
-  field; MacHUD's default applies.
+  of the dock (`panel show` ignores `from=`/`anchor=`).
 - Modes: `full` is the portal window. `parked` slides it off the nearest screen
   edge (or the `edge=` MacHUD asks for) leaving a 12 pt sliver (or `peek=`).
   `compact` shrinks it to a 72 pt button showing the selected portal, which still
@@ -38,9 +38,9 @@ echo '{"command":"action","args":{"name":"send","path":"~/report.pdf"}}' | nc -U
 
 | Command | Args | Result |
 |---|---|---|
-| `hello` | | `{app, name, hudkit, version, panels, verbs}`: `hudkit` is the contract version, `version` the app's (`MARKETING_VERSION`) |
-| `state` | | `{panels: [{id: "portal", visible, mode, badge, status}]}`: `badge` is `"1"` while a transfer is pending or running; `status` is e.g. `idle, set default`, `waiting for peer`, `sending 42%`, `done`, `failed: …` |
-| `subscribe` | | acknowledged, then `{"event": "state", ...}` whenever the panel state changes |
+| `hello` | | `{app, name, hudkit, version, panels, verbs, hotkeys?}`: `hudkit` is the contract version, `version` the app's (`MARKETING_VERSION`); `hotkeys` reports shortcut handoff state when `HUDCommandHotKeys` is attached |
+| `state` | | `{panels: [{id: "portal", visible, mode, badge, status}], hotkeys?}`: `badge` is `"1"` while a transfer is pending or running; `status` is e.g. `idle, set default`, `waiting for peer`, `sending 42%`, `done`, `failed: …` |
+| `subscribe` | | acknowledged, then `{"event": "state", ...}` on panel changes and `{"event": "hotkeys", ...}` on shortcut handoff changes |
 | `panel show` / `hide` / `toggle` | `id=portal` | show or hide the portal window; `{visible, mode}` |
 | `panel frame` | `id=portal x= y= w= h=` | set the window frame (AppKit screen coordinates, positive size); while parked it becomes the frame to return to |
 | `panel mode` | `id=portal mode=full\|compact\|parked`, `edge=` and `peek=` (optional, for `parked`) | see Modes; `{visible, mode}` |
@@ -48,6 +48,7 @@ echo '{"command":"action","args":{"name":"send","path":"~/report.pdf"}}' | nc -U
 | `settings set` | `activeSet=<set>` | switches the base set; unknown keys are rejected |
 | `action select-set` | `set=<name or id>` (or `action select-set name=<set>`) | switch the base set; `{activeSet}` |
 | `action send` | `path=<file>` (`~` expanded) | shows the portal and starts a Wormhole send; replies `{code}` once the code is known, `{code: null, status: "pending"}` after 30 s, or an error (`busy`, no such file, send failed) |
+| `action drop` | `paths=<HUDDrop.encode>` | accepts a file dropped on Wormhole's MacHUD dock button (`acceptsFileDrop`), shows the portal, and dispatches the first file to the active portal (Wormhole send or command portal); replies `{path, portal}` once accepted, or an error (`drop needs paths=`, `no such file`, `busy`) |
 | `quit` | | replies, then quits |
 
 ## Settings

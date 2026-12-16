@@ -10,7 +10,8 @@ import HUDKit
 /// - `panel mode id=portal full|compact|parked` — `parked` slides the window off the
 ///   nearest screen edge leaving a sliver; `compact` is a 72 pt selected-portal button.
 /// - `state` — visibility, mode, `badge` "1" while a transfer is in flight, `status`.
-/// - `action select-set name=<set>`, `action send path=<file>` (replies with the code).
+/// - `action select-set name=<set>`, `action send path=<file>` (replies with the code),
+///   `action drop paths=<HUDDrop.encode>` (accepts file drops on the MacHUD dock button).
 /// - `settings get/set` — `activeSet`.
 @MainActor
 final class PortalHUDController: HUDPanelHost {
@@ -32,8 +33,8 @@ final class PortalHUDController: HUDPanelHost {
                 symbol: "circle.dotted",
                 defaultSize: HUDSize(width: 220, height: 220),
                 compactSize: HUDSize(width: 72, height: 72),
-                capabilities: ["acceptsFileDrop"],
-                verbs: ["show", "hide", "toggle", "frame", "mode", "select-set", "send"],
+                capabilities: [HUDDrop.capability],
+                verbs: ["show", "hide", "toggle", "frame", "mode", "select-set", "send", HUDDrop.action],
                 kind: .windowed
             ),
         ],
@@ -152,10 +153,10 @@ final class PortalHUDController: HUDPanelHost {
     }
 
     func showPanel(_ id: String, options: [String: String]) throws {
-        try showPanel(id)
         if HUDPanelTransition(options).reason == .summon {
             app.beginSummonModifierMask()
         }
+        try showPanel(id)
     }
 
     func hidePanel(_ id: String) throws {
@@ -276,7 +277,9 @@ final class PortalHUDController: HUDPanelHost {
 
     // MARK: - Actions
 
-    static let actions = ["select-set", "send"]
+    static let actions = ["select-set", "send", HUDDrop.action]
+    /// Test hook: replaces the live send/command execution for `action drop`.
+    var dropHandler: ((URL, PortalDefinition) -> Void)?
 
     /// Accepts both `{"name": "select-set", "set": "work"}` and the CLI shape
     /// `action select-set name=work`, which the router delivers as name "work" with
@@ -308,9 +311,40 @@ final class PortalHUDController: HUDPanelHost {
                 done(["ok": false, "error": "send needs path=<file>"]); return
             }
             send(path: (raw as NSString).expandingTildeInPath, done: done)
+        case HUDDrop.action:
+            let urls = HUDDrop.urls(from: args)
+            guard let url = urls.first else {
+                done(["ok": false, "error": "drop needs paths="]); return
+            }
+            drop(url: url, done: done)
         default:
-            done(["ok": false, "error": "unknown action \(name) (actions: select-set, send)"])
+            done(["ok": false, "error": "unknown action \(name) (actions: \(Self.actions.joined(separator: ", ")))"])
         }
+    }
+
+    /// Accepts a file dropped on Wormhole's MacHUD dock button and routes it to the selected portal.
+    private func drop(url: URL, done: @escaping ([String: Any]) -> Void) {
+        let path = url.path
+        guard FileManager.default.fileExists(atPath: path) else {
+            done(["ok": false, "error": "no such file \(path)"]); return
+        }
+        guard app.transferState == .idle else {
+            done(["ok": false, "error": "busy: a transfer is in progress"]); return
+        }
+        let portal = app.selectedPortal
+        if let dropHandler {
+            dropHandler(url, portal)
+            done(["ok": true, "path": path, "portal": portal.name])
+            return
+        }
+        if !(window?.isVisible ?? false) || app.panelMode == .parked { try? showPanel(Self.panelID) }
+        switch portal.kind {
+        case .wormhole:
+            app.send(with: path)
+        case .command(let config):
+            app.runCommandPortal(config, path: path)
+        }
+        done(["ok": true, "path": path, "portal": portal.name])
     }
 
     /// Starts a wormhole send and replies once the code is known (or it fails).

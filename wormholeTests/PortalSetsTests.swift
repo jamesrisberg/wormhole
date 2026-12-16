@@ -265,6 +265,48 @@ struct PortalSetsTests {
         #expect(panel.compactSize == HUDSize(width: 72, height: 72))
         #expect(panel.capabilities == ["acceptsFileDrop"])
         #expect(panel.verbs.contains("select-set"))
+        #expect(panel.verbs.contains("send"))
+        #expect(panel.verbs.contains("drop"))
+    }
+
+    @MainActor @Test func actionDropDecodesPathsAndValidates() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wormhole-drop-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("hello world.txt")
+        try Data("hi".utf8).write(to: file)
+
+        let app = try #require(AppDelegate.shared)
+        let originalState = app.transferState
+        app.transferState = .idle
+        defer { app.transferState = originalState }
+        let controller = PortalHUDController(app: app, socketPath: dir.appendingPathComponent("unused.sock").path)
+        var dropped: [(URL, PortalDefinition)] = []
+        controller.dropHandler = { url, portal in dropped.append((url, portal)) }
+
+        func callDrop(_ args: [String: String]) -> [String: Any] {
+            var reply: [String: Any] = [:]
+            controller.performAction(HUDDrop.action, args: args) { reply = $0 }
+            return reply
+        }
+
+        // Missing paths= is rejected.
+        #expect(callDrop([:])["ok"] as? Bool == false)
+        // Missing file is rejected.
+        let missingArgs = HUDDrop.args(for: [dir.appendingPathComponent("nope.txt")])
+        #expect(callDrop(missingArgs)["ok"] as? Bool == false)
+        // Valid encoded drop decodes and routes to the active portal.
+        let okArgs = HUDDrop.args(for: [file])
+        let reply = callDrop(okArgs)
+        #expect(reply["ok"] as? Bool == true)
+        #expect(reply["path"] as? String == file.path)
+        #expect(dropped.count == 1)
+        #expect(dropped.first?.0.path == file.path)
+        // Busy state refuses a new drop.
+        app.transferState = .pending
+        #expect(callDrop(okArgs)["ok"] as? Bool == false)
+        #expect(dropped.count == 1)
     }
 
     @MainActor @Test func commandsAreValidAndHandled() throws {

@@ -576,12 +576,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     private var isOpeningFromOnboarding = false
     
+    static weak var shared: AppDelegate?
+
     /// True when this process is the host app for the unit-test bundle.
     private var isHostingUnitTests: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.shared = self
         // As a test host, skip every launch side effect: registering the
         // global hotkey, the menu bar item, dependency checks, and above all
         // re-pointing ~/.local/bin/portal at a DerivedData build.
