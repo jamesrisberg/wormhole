@@ -189,11 +189,10 @@ enum PortalFile {
     static let currentVersion = 2
     static let defaultsKey = "portalDefinitions_v1"
 
-    static func defaultFileURL() -> URL {
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return root.appendingPathComponent("Wormhole", isDirectory: true)
-            .appendingPathComponent("portals.json")
+    static func defaultFileURL(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        WormholeEnvironment.portalsFileURL(in: environment)
     }
 
     static func encode(_ library: PortalLibrary) throws -> Data {
@@ -455,7 +454,7 @@ enum PortalFile {
 /// Store path is injectable so tests can use a temp dir.
 final class PortalStore {
     let fileURL: URL
-    private let userDefaults: UserDefaults
+    private let userDefaults: UserDefaults?
     private let defaultsKey: String
     private var watchSource: DispatchSourceFileSystemObject?
     private var debounceWork: DispatchWorkItem?
@@ -467,7 +466,7 @@ final class PortalStore {
 
     init(
         fileURL: URL = PortalFile.defaultFileURL(),
-        userDefaults: UserDefaults = .standard,
+        userDefaults: UserDefaults? = WormholeEnvironment.isolatedHome() == nil ? .standard : nil,
         defaultsKey: String = PortalFile.defaultsKey,
         debounceNanoseconds: UInt64 = 100_000_000
     ) {
@@ -475,6 +474,20 @@ final class PortalStore {
         self.userDefaults = userDefaults
         self.defaultsKey = defaultsKey
         self.debounceNanos = debounceNanoseconds
+    }
+
+    convenience init(
+        environment: [String: String],
+        defaultsKey: String = PortalFile.defaultsKey,
+        debounceNanoseconds: UInt64 = 100_000_000
+    ) {
+        let isolated = WormholeEnvironment.isolatedHome(in: environment) != nil
+        self.init(
+            fileURL: PortalFile.defaultFileURL(environment: environment),
+            userDefaults: isolated ? nil : .standard,
+            defaultsKey: defaultsKey,
+            debounceNanoseconds: debounceNanoseconds
+        )
     }
 
     deinit {
@@ -497,7 +510,8 @@ final class PortalStore {
             return try PortalFile.decode(data)
         }
 
-        if let data = userDefaults.data(forKey: defaultsKey), !data.isEmpty,
+        if let userDefaults,
+           let data = userDefaults.data(forKey: defaultsKey), !data.isEmpty,
            let migrated = try? PortalFile.decodeLegacy(data), !migrated.isEmpty {
             let library = PortalLibrary.migrated(from: migrated)
             try save(library)

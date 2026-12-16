@@ -8,8 +8,18 @@ Released builds are listed in [releases/appcast.xml](releases/appcast.xml).
 ## [Unreleased]
 
 ### Added
-- Manifest commands (`Show Wormhole` on ⌃⌥P and `Switch Wormhole portal set`) and
-  MacHUD shortcut hosting via `HUDCommandHotKeys`.
+- MacHUD contract 0.6 updates: manifest commands (`Show Wormhole` on ⌃⌥P and
+  `Switch Wormhole portal set`), MacHUD shortcut hosting via `HUDCommandHotKeys`,
+  `drop` action, `menu` / `menu-invoke` with `menuBar.consumed`, and menu bar
+  consolidation via `HUDStatusItemPolicy`.
+- `WORMHOLE_HOME` environment variable for isolated debug and test runs: keeps
+  `portals.json`, `preferences.json`, and `menubar.json` inside the given
+  directory (honoured by both the app and the `portal` CLI) without touching
+  live preferences or `~/.local/bin/portal`.
+
+### Fixed
+- Immediate process cleanup during `AppDelegate` teardown no longer forms a weak
+  self reference during deallocation.
 
 ## [1.3.2] - 2026-11-14
 

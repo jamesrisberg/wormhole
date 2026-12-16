@@ -354,11 +354,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// The set shown when no set modifier is held. Persisted; `action select-set` and
     /// `settings set activeSet=` change it.
-    @Published var baseSetID: String = UserDefaults.standard.string(forKey: AppDelegate.activeSetDefaultsKey)
-        ?? PortalSet.defaultID {
+    @Published var baseSetID: String {
         didSet {
             guard baseSetID != oldValue else { return }
-            UserDefaults.standard.set(baseSetID, forKey: AppDelegate.activeSetDefaultsKey)
+            preferences.activeSetID = baseSetID
         }
     }
 
@@ -373,15 +372,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     var activePortals: [PortalDefinition] { library.portals(in: activeSet) }
 
     /// Selected portal id per set id, remembered across launches.
-    @Published private var selectedPortalBySet: [String: UUID] = AppDelegate.savedSelections() {
+    @Published private var selectedPortalBySet: [String: UUID] {
         didSet {
             guard selectedPortalBySet != oldValue else { return }
-            let raw = selectedPortalBySet.mapValues(\.uuidString)
-            UserDefaults.standard.set(raw, forKey: AppDelegate.selectionsDefaultsKey)
-            // Older builds read this key; keep it in step with the default set.
-            if let id = selectedPortalBySet[PortalSet.defaultID] {
-                UserDefaults.standard.set(id.uuidString, forKey: AppDelegate.legacySelectedPortalDefaultsKey)
-            }
+            preferences.selectedPortalBySet = selectedPortalBySet
         }
     }
 
@@ -396,20 +390,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             return library.portals(in: set).first?.id ?? PortalDefinition.wormholeID
         }
         set { selectedPortalBySet[activeSet.id] = newValue }
-    }
-
-    private static let legacySelectedPortalDefaultsKey = "selectedPortalID"
-    private static let selectionsDefaultsKey = "selectedPortalBySet"
-    private static let activeSetDefaultsKey = "activeSetID"
-
-    private static func savedSelections() -> [String: UUID] {
-        let raw = UserDefaults.standard.dictionary(forKey: selectionsDefaultsKey) as? [String: String] ?? [:]
-        var result = raw.compactMapValues(UUID.init(uuidString:))
-        if result[PortalSet.defaultID] == nil,
-           let legacy = UserDefaults.standard.string(forKey: legacySelectedPortalDefaultsKey).flatMap(UUID.init(uuidString:)) {
-            result[PortalSet.defaultID] = legacy
-        }
-        return result
     }
 
     /// Status text for command portals (pending verb / success label).
@@ -428,12 +408,33 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     // MARK: - Portal persistence
 
-    let portalStore = PortalStore()
+    let environment: [String: String]
+    let preferences: WormholePreferencesStore
+    let portalStore: PortalStore
     private var isApplyingLoadedLibrary = false
     /// False until portals.json has been read successfully. While false the in-memory
     /// library is a placeholder (e.g. the file was written by a newer version) and
     /// must never overwrite the file.
     private var canSaveLibrary = false
+
+    override convenience init() {
+        self.init(environment: ProcessInfo.processInfo.environment)
+    }
+
+    init(
+        environment: [String: String],
+        preferences: WormholePreferencesStore? = nil,
+        portalStore: PortalStore? = nil
+    ) {
+        let resolvedPreferences = preferences ?? WormholePreferencesStore.forEnvironment(environment)
+        let resolvedStore = portalStore ?? PortalStore(environment: environment)
+        self.environment = environment
+        self.preferences = resolvedPreferences
+        self.portalStore = resolvedStore
+        self._baseSetID = Published(initialValue: resolvedPreferences.activeSetID ?? PortalSet.defaultID)
+        self._selectedPortalBySet = Published(initialValue: resolvedPreferences.selectedPortalBySet)
+        super.init()
+    }
 
     func savePortals() {
         guard canSaveLibrary else {
@@ -566,9 +567,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
     
-    private let updaterViewModel = UpdaterViewModel()
+    private var updaterViewModel: UpdaterViewModel?
     
     private(set) var hud: PortalHUDController?
+    private(set) var statusItemPolicy: HUDStatusItemPolicy?
     
     var isPortalWindowOpen: Bool {
         return portalWindowController?.window?.isVisible ?? false
@@ -590,9 +592,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         // re-pointing ~/.local/bin/portal at a DerivedData build.
         if isHostingUnitTests { return }
 
+        if !WormholeEnvironment.isIsolated(in: environment) {
+            updaterViewModel = UpdaterViewModel()
+        }
+
         print("Check if this is first launch")
-        print("hasLaunchedBefore: \(UserDefaults.standard.bool(forKey: "hasLaunchedBefore"))")
-        isFirstLaunch = !UserDefaults.standard.bool(forKey: "hasLaunchedBefore")
+        if WormholeEnvironment.isolatedHome(in: environment) != nil {
+            isFirstLaunch = false
+        } else {
+            let launched = preferences.hasLaunchedBefore
+            print("hasLaunchedBefore: \(launched)")
+            isFirstLaunch = !launched
+        }
 
         // Load user-defined portals from portals.json (migrating UserDefaults once).
         // On failure the library stays a wormhole-only placeholder and is never saved.
@@ -604,21 +615,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             print("❌ failed to load portals: \(error.localizedDescription)")
         }
         DispatchQueue.main.async { [weak self] in
-            self?.portalStore.startWatching { [weak self] loaded in
+            guard let self else { return }
+            self.portalStore.startWatching { [weak self] loaded in
                 self?.applyLoadedLibrary(loaded)
             }
-            if ProcessInfo.processInfo.environment["WORMHOLE_SOCKET"]?.isEmpty ?? true {
-                self?.installPortalCLISymlink()
+            if !WormholeEnvironment.isIsolated(in: self.environment) {
+                self.installPortalCLISymlink()
             }
         }
 
         modifierTracker.onChange = { [weak self] held in self?.applyHeldModifiers(held) }
-
-        // MacHUD contract: control socket at HUDSocket.path(for: "wormhole") (or WORMHOLE_SOCKET).
-        let hud = PortalHUDController(app: self)
-        HUDCommandHotKeys.attach(HUDCommandRunner(router: hud.router), enabled: PortalHUDController.hotKeysEnabled)
-        hud.start()
-        self.hud = hud
 
         // Set up status item (menu bar icon)
         if statusItem == nil {
@@ -627,8 +633,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 button.image = NSImage(systemSymbolName: "line.3.crossed.swirl.circle.fill", accessibilityDescription: "wormhole")
             }
         }
-        
         setupMenus()
+
+        // MacHUD contract: control socket at HUDSocket.path(for: "wormhole") (or WORMHOLE_SOCKET).
+        let hud = PortalHUDController(app: self, socketPath: PortalHUDController.defaultSocketPath(in: environment))
+        // Menu bar consolidation: MacHUD hosts this menu inside its own (`menu`, `menu-invoke`)
+        // and hides our status item while it does. The `menuBar.consumed` opt-out lives in
+        // `<home>/menubar.json`, so it follows WORMHOLE_HOME.
+        hud.router.menuProvider = { [weak self] in self?.statusItem?.menu }
+        if let statusItem {
+            statusItemPolicy = HUDStatusItemPolicy.attach(
+                statusItem,
+                appID: hud.manifest.id,
+                store: .home(WormholeEnvironment.baseDirectory(in: environment))
+            )
+        }
+        HUDCommandHotKeys.attach(
+            HUDCommandRunner(router: hud.router),
+            enabled: WormholeEnvironment.hotKeysEnabled(in: environment)
+        )
+        hud.start()
+        self.hud = hud
         
         // Start dependency check
         checkDependencies()
@@ -639,7 +664,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.showPortalWindow()
                 // Only mark as launched after the window is shown to avoid race condition
-                UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
+                self.preferences.hasLaunchedBefore = true
                 print("isFirstLaunch, setting hasLaunchedBefore to true after window shown")
             }
         }
@@ -653,27 +678,41 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
     }
     
+    func applicationWillTerminate(_ notification: Notification) {
+        hud?.stop()
+    }
+
     // MARK: - Setup
     
-    func setupMenus() {
+    func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         
         // Add Check for Updates menu item
-        if updaterViewModel.canCheckForUpdates {
-            menu.addItem(NSMenuItem(title: "Check for Updates...", action: #selector(checkForUpdates), keyEquivalent: "u"))
+        if updaterViewModel?.canCheckForUpdates == true {
+            let updates = NSMenuItem(title: "Check for Updates...", action: #selector(checkForUpdates), keyEquivalent: "u")
+            updates.target = self
+            menu.addItem(updates)
             menu.addItem(NSMenuItem.separator())
         }
         
-        menu.addItem(NSMenuItem(title: "Portal", action: #selector(togglePortalWindow), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Configure Portals…", action: #selector(showPortalSettings), keyEquivalent: ""))
+        let portal = NSMenuItem(title: "Portal", action: #selector(togglePortalWindow), keyEquivalent: "")
+        portal.target = self
+        menu.addItem(portal)
+        let configure = NSMenuItem(title: "Configure Portals…", action: #selector(showPortalSettings), keyEquivalent: "")
+        configure.target = self
+        menu.addItem(configure)
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.shared.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         
-        statusItem?.menu = menu
+        return menu
+    }
+
+    func setupMenus() {
+        statusItem?.menu = makeStatusMenu()
     }
     
     @objc func checkForUpdates() {
-        updaterViewModel.checkForUpdates()
+        updaterViewModel?.checkForUpdates()
     }
     
     // MARK: - Summon modifier mask
@@ -905,42 +944,41 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     func cleanupSendProcess(immediate: Bool) {
         print("🧹 Starting send process cleanup (immediate: \(immediate))")
-        
-        let cleanup = { [weak self] in
-            guard let self = self else { return }
-            
-            // Close file handles first
-            print("📝 Closing file handles")
-            self.sendOutputHandle?.readabilityHandler = nil
-            self.sendErrorHandle?.readabilityHandler = nil
-            self.sendOutputHandle = nil
-            self.sendErrorHandle = nil
-            
-            // Terminate process if still running
-            if let task = self.sendTask, task.isRunning {
-                print("⏹️ Terminating running send process")
-                task.terminate()
-            }
-            self.sendTask = nil
-            
-            // Reset state if not immediate (allow UI to show final state)
-            if !immediate {
-                print("🔄 Resetting send state")
-                self.progress = 0
-                self.wormholeCode = nil
-                self.errorMessage = nil
-                self.transferState = .idle
-            }
-            
-            self.sendProcessState = .notStarted
-        }
-        
         if immediate {
-            cleanup()
+            performSendCleanup(resetUI: false)
         } else {
             // Delay cleanup to ensure UI updates are visible
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: cleanup)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.performSendCleanup(resetUI: true)
+            }
         }
+    }
+
+    private func performSendCleanup(resetUI: Bool) {
+        // Close file handles first
+        print("📝 Closing file handles")
+        sendOutputHandle?.readabilityHandler = nil
+        sendErrorHandle?.readabilityHandler = nil
+        sendOutputHandle = nil
+        sendErrorHandle = nil
+
+        // Terminate process if still running
+        if let task = sendTask, task.isRunning {
+            print("⏹️ Terminating running send process")
+            task.terminate()
+        }
+        sendTask = nil
+
+        // Reset state if not immediate (allow UI to show final state)
+        if resetUI {
+            print("🔄 Resetting send state")
+            progress = 0
+            wormholeCode = nil
+            errorMessage = nil
+            transferState = .idle
+        }
+
+        sendProcessState = .notStarted
     }
     
     // MARK: - Command Portals
@@ -1272,41 +1310,40 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     
     func cleanupReceiveProcess(immediate: Bool) {
         print("🧹 Starting receive process cleanup (immediate: \(immediate))")
-        
-        let cleanup = { [weak self] in
-            guard let self = self else { return }
-            
-            // Close input pipe first
-            print("📝 Closing input pipe")
-            self.receiveTaskInputPipe?.fileHandleForWriting.closeFile()
-            self.receiveTaskInputPipe = nil
-            
-            // Terminate process if still running
-            if let task = self.receiveTask, task.isRunning {
-                print("⏹️ Terminating running receive process")
-                task.terminate()
-            }
-            self.receiveTask = nil
-            
-            // Reset state if not immediate (allow UI to show final state)
-            if !immediate {
-                print("🔄 Resetting receive state")
-                self.progress = 0
-                self.fileName = nil
-                self.fileSize = nil
-                self.errorMessage = nil
-                self.transferState = .idle
-            }
-            
-            self.receiveProcessState = .notStarted
-        }
-        
         if immediate {
-            cleanup()
+            performReceiveCleanup(resetUI: false)
         } else {
             // Delay cleanup to ensure UI updates are visible
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: cleanup)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.performReceiveCleanup(resetUI: true)
+            }
         }
+    }
+
+    private func performReceiveCleanup(resetUI: Bool) {
+        // Close input pipe first
+        print("📝 Closing input pipe")
+        receiveTaskInputPipe?.fileHandleForWriting.closeFile()
+        receiveTaskInputPipe = nil
+
+        // Terminate process if still running
+        if let task = receiveTask, task.isRunning {
+            print("⏹️ Terminating running receive process")
+            task.terminate()
+        }
+        receiveTask = nil
+
+        // Reset state if not immediate (allow UI to show final state)
+        if resetUI {
+            print("🔄 Resetting receive state")
+            progress = 0
+            fileName = nil
+            fileSize = nil
+            errorMessage = nil
+            transferState = .idle
+        }
+
+        receiveProcessState = .notStarted
     }
     
     private func confirmReceive() {
@@ -1414,7 +1451,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         // Only fall back to the top-right default position when no frame was
         // previously saved for this window (first launch, or defaults were cleared).
-        let restoredSavedFrame = window.setFrameAutosaveName("PortalWindow")
+        let restoredSavedFrame: Bool
+        if let saved = preferences.portalWindowFrame, saved.split(separator: " ").count >= 4 {
+            window.setFrame(from: saved)
+            restoredSavedFrame = true
+        } else {
+            restoredSavedFrame = false
+        }
         if !restoredSavedFrame, let screen = NSScreen.main {
             let rect = screen.frame
             let padding: CGFloat = 80 // Padding from the edges
@@ -1710,12 +1753,9 @@ extension AppDelegate: NSWindowDelegate {
         }
     }
 
-    /// `setFrameAutosaveName` is documented to save the frame automatically whenever
-    /// the window moves or resizes, but that isn't reliably firing for this window
-    /// (observed empirically: no "NSWindow Frame PortalWindow" default is ever
-    /// written, even across a clean quit). Save explicitly on both notifications so
-    /// the position set via a drag, or programmatically (e.g. Accessibility API
-    /// automation), always persists.
+    /// Persist the resting portal frame on move and resize so drags and programmatic
+    /// placement (Accessibility API, MacHUD `panel frame`) always survive relaunches,
+    /// while staying isolated under `WORMHOLE_HOME`.
     func windowDidMove(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === portalWindow else { return }
         savePortalFrameIfResting(window)
@@ -1731,7 +1771,7 @@ extension AppDelegate: NSWindowDelegate {
     func savePortalFrameIfResting(_ window: NSWindow) {
         let animating = MainActor.assumeIsolated { hud?.isAnimating ?? false }
         guard panelMode == .full, !animating else { return }
-        window.saveFrame(usingName: "PortalWindow")
+        preferences.portalWindowFrame = window.frameDescriptor
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

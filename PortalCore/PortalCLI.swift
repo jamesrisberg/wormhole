@@ -64,7 +64,8 @@ struct PortalCLI {
       /Applications/wormhole.app/Contents/MacOS/portal
 
     The JSON file is the contract. Writing
-    ~/Library/Application Support/Wormhole/portals.json is a supported way
+    ~/Library/Application Support/Wormhole/portals.json (or
+    $WORMHOLE_HOME/portals.json when WORMHOLE_HOME is set) is a supported way
     to add a portal; `portal add` is sugar.
     """
 

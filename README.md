@@ -265,13 +265,14 @@ echo '{"command":"action","args":{"name":"select-set","set":"publish"}}' | nc -U
 
 | Command | Effect |
 |---|---|
-| `hello` | App id, name, HUDKit version, the `portal` panel |
+| `hello` | App id, name, HUDKit version, the `portal` panel, `statusItem` and `hotkeys` state |
 | `panel show/hide/toggle id=portal` | Show or hide the portal window |
 | `panel frame id=portal x= y= w= h=` | Set the window frame (AppKit screen coordinates); Wormhole keeps it |
 | `panel mode id=portal parked/compact/full` | `parked` slides the portal off the nearest screen edge (or `edge=`), leaving a sliver; `compact` shrinks it to a 72 pt button showing the selected portal (drop files on it); `full` restores it |
 | `state` | `{panels: [{id, visible, mode, badge, status}]}`; `badge` is `"1"` while a transfer is in flight |
 | `subscribe` | Keeps the connection open and pushes a `state` event on every change |
-| `settings get` / `settings set activeSet=<set>` | Base portal set |
+| `settings get` / `settings set` / `settings schema` | Base portal set (`activeSet`) and menu bar consolidation opt-out (`menuBar.consumed`) |
+| `menu` / `menu-invoke` | Wormhole's status menu, hosted inside MacHUD while MacHUD runs |
 | `action name=select-set set=<set>` | Switch the base set (`action select-set name=<set>` also works) |
 | `action name=send path=<file>` | Start a Wormhole send; replies with the code once known |
 | `action name=drop paths=<encoded>` | Accept a file dropped on the MacHUD dock button and run the active portal on it |
@@ -284,12 +285,16 @@ Full reference: [docs/CONTRACT.md](docs/CONTRACT.md).
 | Key | Type | Default | |
 |---|---|---|---|
 | `activeSet` | set name or id | `default` | the base set the portal window shows |
+| `menuBar.consumed` | bool | `true` | hide Wormhole's menu bar icon while MacHUD hosts its menu |
 
-Set it with `settings set` over the socket (or from **Configure Portals…** >
-**Show This Set**). It is stored in Wormhole's UserDefaults (`activeSetID`);
-portals and sets are in `portals.json` (above). Shortcuts (`⌃⌥P` by default)
-are declared as `commands` in `machud.json` and managed through HUDKit's
-`HUDCommandHotKeys` (hosted by MacHUD when running, standalone fallback otherwise).
+Set them with `settings set` over the socket (or `activeSet` from **Configure
+Portals…** > **Show This Set**, and `menuBar.consumed` from MacHUD's Settings
+window). `activeSet` is stored in Wormhole's UserDefaults (`activeSetID`, or
+`<WORMHOLE_HOME>/preferences.json` when isolated); `menuBar.consumed` lives in
+`menubar.json` inside Wormhole's data directory; portals and sets live in
+`portals.json` (above). Shortcuts (`⌃⌥P` by default) are declared as `commands`
+in `machud.json` and managed through HUDKit's `HUDCommandHotKeys` (hosted by
+MacHUD when running, standalone fallback otherwise).
 
 ## Build from source
 
@@ -331,11 +336,18 @@ change out of your pull request. Run the unit tests before opening one.
 
 ## Isolation env vars for testing
 
-`WORMHOLE_SOCKET` overrides the control socket name (and skips updating
-`~/.local/bin/portal`), and `WORMHOLE_NO_HOTKEYS` disables standalone global
-shortcut registration. A debug build still shares UserDefaults and
-`portals.json` with an installed Wormhole. Unit tests are the exception: as a
-test host the app skips every launch side effect.
+- `WORMHOLE_HOME` redirects Wormhole's data directory (`portals.json`,
+  `preferences.json`, and `menubar.json`, also honoured by the `portal` CLI),
+  keeps preferences and the saved window frame out of `UserDefaults.standard`,
+  skips Sparkle update checks, skips the first-launch wizard, and skips
+  updating `~/.local/bin/portal`.
+- `WORMHOLE_SOCKET` overrides the control socket name (and skips Sparkle update
+  checks and updating `~/.local/bin/portal`).
+- `WORMHOLE_NO_HOTKEYS` disables standalone global shortcut registration.
+- `HUD_NO_ANNOUNCE=1` prevents HUDKit from announcing a test bundle to a
+  running MacHUD.
+
+Unit tests also skip every launch side effect as a test host.
 
 ## License
 

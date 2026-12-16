@@ -12,7 +12,8 @@ import HUDKit
 /// - `state` — visibility, mode, `badge` "1" while a transfer is in flight, `status`.
 /// - `action select-set name=<set>`, `action send path=<file>` (replies with the code),
 ///   `action drop paths=<HUDDrop.encode>` (accepts file drops on the MacHUD dock button).
-/// - `settings get/set` — `activeSet`.
+/// - `settings get/set` — `activeSet` (plus `menuBar.consumed` when `HUDStatusItemPolicy` is attached).
+/// - `menu` / `menu-invoke` — status menu hosted inside MacHUD when menu bar consolidation is active.
 @MainActor
 final class PortalHUDController: HUDPanelHost {
     static let panelID = "portal"
@@ -57,19 +58,25 @@ final class PortalHUDController: HUDPanelHost {
         ]
     )
 
-    nonisolated static var defaultSocketPath: String {
-        if let raw = ProcessInfo.processInfo.environment["WORMHOLE_SOCKET"], !raw.isEmpty {
+    nonisolated static func defaultSocketPath(
+        in environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String {
+        if let raw = WormholeEnvironment.socketOverride(in: environment) {
             return raw.hasPrefix("/") ? raw : HUDSocket.path(for: raw)
         }
         return HUDSocket.path(for: socketName)
     }
 
+    nonisolated static var defaultSocketPath: String {
+        defaultSocketPath(in: ProcessInfo.processInfo.environment)
+    }
+
     nonisolated static var hotKeysEnabled: Bool {
-        let raw = ProcessInfo.processInfo.environment["WORMHOLE_NO_HOTKEYS"]
-        return raw == nil || raw == ""
+        WormholeEnvironment.hotKeysEnabled()
     }
 
     private unowned let app: AppDelegate
+    let manifest: HUDManifest
     let server: HUDSocketServer
     private(set) var router: HUDControlRouter!
     /// The full-mode frame to return to while parked or compact.
@@ -86,8 +93,9 @@ final class PortalHUDController: HUDPanelHost {
 
     init(app: AppDelegate, socketPath: String = PortalHUDController.defaultSocketPath) {
         self.app = app
+        manifest = HUDManifest.main ?? Self.builtinManifest
         server = HUDSocketServer(path: socketPath, label: "wormhole.hud")
-        router = HUDControlRouter(host: self, server: server, manifest: HUDManifest.main ?? Self.builtinManifest)
+        router = HUDControlRouter(host: self, server: server, manifest: manifest)
     }
 
     func start() {
@@ -97,6 +105,10 @@ final class PortalHUDController: HUDPanelHost {
             .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.publishIfChanged() }
             .store(in: &cancellables)
+    }
+
+    func stop() {
+        server.stop()
     }
 
     /// Pushes a `state` event when the panel's state differs from the last one pushed.

@@ -21,7 +21,7 @@ On launch the GUI loads `~/Library/Application Support/Wormhole/portals.json`, w
 
 ### MacHUD contract
 
-`PortalHUDController` (`wormhole/PortalHUD.swift`) implements it; verbs, settings and the `nc -U` recipe are in `docs/CONTRACT.md`. A debug build shares the app's UserDefaults and `portals.json` with an installed Wormhole, and re-points `~/.local/bin/portal`.
+`PortalHUDController` (`wormhole/PortalHUD.swift`) implements it; verbs, settings and the `nc -U` recipe are in `docs/CONTRACT.md`. Use `WORMHOLE_HOME`, `WORMHOLE_SOCKET`, `WORMHOLE_NO_HOTKEYS`, and `HUD_NO_ANNOUNCE=1` to run an isolated debug build without touching live UserDefaults, `portals.json`, `menubar.json`, or `~/.local/bin/portal`.
 
 ### Wormhole Code Validation
 

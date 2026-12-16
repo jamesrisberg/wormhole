@@ -10,7 +10,8 @@ app and talks to the running app over a Unix socket. The implementation is
   default 220x220, compact 72x72, capability `acceptsFileDrop`, verbs `show`,
   `hide`, `toggle`, `frame`, `mode`, `select-set`, `send`, `drop`, `kind: windowed`),
   and `commands` (`toggle` with default shortcut `⌃⌥P`, `select-set` with `input`).
-  No settings schema (`settings.json`), so `settings schema` answers unsupported.
+  No app-specific `settings.json`; `settings schema` serves `menuBar.consumed`
+  provided by `HUDStatusItemPolicy`.
 - Kind: **windowed**. The portal is an ordinary movable, resizable window that
   keeps its frame between launches; it is not a hover panel and does not slide out
   of the dock (`panel show` ignores `from=`/`anchor=`).
@@ -38,14 +39,17 @@ echo '{"command":"action","args":{"name":"send","path":"~/report.pdf"}}' | nc -U
 
 | Command | Args | Result |
 |---|---|---|
-| `hello` | | `{app, name, hudkit, version, panels, verbs, hotkeys?}`: `hudkit` is the contract version, `version` the app's (`MARKETING_VERSION`); `hotkeys` reports shortcut handoff state when `HUDCommandHotKeys` is attached |
+| `hello` | | `{app, name, hudkit, version, panels, verbs, statusItem?, hotkeys?}`: `hudkit` is the contract version, `version` the app's (`MARKETING_VERSION`); `verbs` includes `menu` and `menu-invoke`; `statusItem` reports menu bar consolidation state; `hotkeys` reports shortcut handoff state when `HUDCommandHotKeys` is attached |
 | `state` | | `{panels: [{id: "portal", visible, mode, badge, status}], hotkeys?}`: `badge` is `"1"` while a transfer is pending or running; `status` is e.g. `idle, set default`, `waiting for peer`, `sending 42%`, `done`, `failed: …` |
 | `subscribe` | | acknowledged, then `{"event": "state", ...}` on panel changes and `{"event": "hotkeys", ...}` on shortcut handoff changes |
 | `panel show` / `hide` / `toggle` | `id=portal` | show or hide the portal window; `{visible, mode}` |
 | `panel frame` | `id=portal x= y= w= h=` | set the window frame (AppKit screen coordinates, positive size); while parked it becomes the frame to return to |
 | `panel mode` | `id=portal mode=full\|compact\|parked`, `edge=` and `peek=` (optional, for `parked`) | see Modes; `{visible, mode}` |
-| `settings get` | `key=` (optional) | `{settings: {activeSet, sets}}`; `sets` is read-only |
-| `settings set` | `activeSet=<set>` | switches the base set; unknown keys are rejected |
+| `settings get` | `key=` (optional) | `{settings: {activeSet, sets, menuBar.consumed}}`; `sets` is read-only |
+| `settings set` | `activeSet=<set>`, `menuBar.consumed=<bool>` | switches the base set or menu bar consolidation opt-out; unknown keys are rejected |
+| `settings schema` | | `{schema}` listing `menuBar.consumed` (provided by `HUDStatusItemPolicy`) |
+| `menu` | | `{items: [...]}` serialized status bar menu for MacHUD menu bar consolidation |
+| `menu-invoke` | `id=<path>` `title=` (optional) | invokes the named status menu item on the main thread |
 | `action select-set` | `set=<name or id>` (or `action select-set name=<set>`) | switch the base set; `{activeSet}` |
 | `action send` | `path=<file>` (`~` expanded) | shows the portal and starts a Wormhole send; replies `{code}` once the code is known, `{code: null, status: "pending"}` after 30 s, or an error (`busy`, no such file, send failed) |
 | `action drop` | `paths=<HUDDrop.encode>` | accepts a file dropped on Wormhole's MacHUD dock button (`acceptsFileDrop`), shows the portal, and dispatches the first file to the active portal (Wormhole send or command portal); replies `{path, portal}` once accepted, or an error (`drop needs paths=`, `no such file`, `busy`) |
@@ -55,18 +59,19 @@ echo '{"command":"action","args":{"name":"send","path":"~/report.pdf"}}' | nc -U
 
 | Key | Type | Default | Stored as |
 |---|---|---|---|
-| `activeSet` | set name or id | `default` | UserDefaults `activeSetID` (the set id) |
+| `activeSet` | set name or id | `default` | UserDefaults `activeSetID` (or `<WORMHOLE_HOME>/preferences.json` when isolated) |
+| `menuBar.consumed` | bool | `true` | `<home>/menubar.json` (via `HUDStatusItemPolicy.Store.home`) |
 
-Shortcut registration (`⌃⌥P` by default) is declared in `machud.json` `commands` and managed by `HUDCommandHotKeys` (hosted by MacHUD when running, standalone fallback otherwise).
+Shortcut registration (`⌃⌥P` by default) is declared in `machud.json` `commands` and managed by `HUDCommandHotKeys` (hosted by MacHUD when running, standalone fallback otherwise). Menu bar visibility is managed by `HUDStatusItemPolicy`, hiding Wormhole's status item while MacHUD hosts menus unless `menuBar.consumed` is `false`.
 
-UserDefaults are the app's (`JER.wormhole`). Portals and sets themselves live in
-`~/Library/Application Support/Wormhole/portals.json`, which is the contract for
-portal data (format in the README).
+In normal runs, app preferences live in UserDefaults (`JER.wormhole`), `menuBar.consumed` lives in `~/Library/Application Support/Wormhole/menubar.json`, and portals and sets live in `~/Library/Application Support/Wormhole/portals.json`.
 
 ## Environment
 
-`WORMHOLE_SOCKET` overrides the socket name (and skips updating `~/.local/bin/portal`), and `WORMHOLE_NO_HOTKEYS` disables standalone global shortcut registration. When it is the unit-test host
-(`XCTestConfigurationFilePath` set) it skips every launch side effect.
+- `WORMHOLE_HOME` redirects Wormhole's data directory (`portals.json`, `preferences.json`, and `menubar.json`, honoured by both the app and the `portal` CLI), isolates preferences and window frame persistence from `UserDefaults.standard`, skips Sparkle update checks and the first-launch wizard, and skips updating `~/.local/bin/portal`.
+- `WORMHOLE_SOCKET` overrides the socket name (and skips Sparkle update checks and updating `~/.local/bin/portal`).
+- `WORMHOLE_NO_HOTKEYS` disables standalone global shortcut registration.
+- When it is the unit-test host (`XCTestConfigurationFilePath` set) it skips every launch side effect.
 
 ## Launch flags
 
